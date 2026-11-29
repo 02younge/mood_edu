@@ -164,6 +164,45 @@
       form.className = 'edu-form';
       root.append(form);
       if (!user) {
+        const account = make('details');
+        account.append(make('summary','기존 계정으로 로그인하거나 가입'));
+        form.before(account);
+        account.append(form);
+        const guest = make('form');
+        guest.className = 'edu-form';
+        account.before(guest);
+        for (const [key,title,type,max,required] of fields) input(guest,title,key,type,max,required);
+        input(guest,'회신받을 이메일 (비공개)','review_email','email',254,true);
+        const cover = input(guest,'대표 사진 1장 (선택)','cover_file','file');
+        const gallery = input(guest,'교육·활동 사진 (최대 6장)','gallery_files','file');
+        cover.accept = gallery.accept = Object.keys(photoTypes).join(',');
+        gallery.multiple = true;
+        guest.append(make('p','사진 한 장당 최대 5MB · JPG, PNG, WEBP'));
+        const consent = input(guest,'연락 이메일은 검토에 사용하고, 나머지 프로필 정보와 사진은 승인 후 공개하는 데 동의합니다.','consent','checkbox',undefined,true);
+        consent.value = 'yes';
+        const submit = button('로그인 없이 공개 승인 요청');
+        guest.append(submit);
+        guest.onsubmit = async event => {
+          event.preventDefault();
+          if (gallery.files.length > 6 || [...cover.files,...gallery.files].some(file=>file.size>5242880 || !Object.hasOwn(photoTypes,file.type))) {
+            message.textContent = '추가 사진은 최대 6장, 사진 한 장당 5MB 이하의 JPG·PNG·WEBP 파일을 선택해 주세요.';
+            return;
+          }
+          submit.disabled = true;
+          message.textContent = '프로필과 사진을 접수하고 있습니다.';
+          try {
+            const response = await fetch('https://hmdlrjzgzefuylfljdlc.supabase.co/functions/v1/submit-graduate-profile',{
+              method:'POST',body:new FormData(guest)
+            });
+            const result = await response.json();
+            message.textContent = result.message || '접수를 확인하지 못했습니다.';
+            if (response.ok) guest.reset();
+          } catch {
+            message.textContent = '접수를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+          } finally {
+            submit.disabled = false;
+          }
+        };
         const email = input(form,'이메일','email','email',254,true);
         email.autocomplete = 'email';
         const password = input(form,'비밀번호 (6자 이상)','password','password',128,true);
@@ -264,6 +303,7 @@
       if (!incoming.error && !incoming.data.length) applications.textContent = '접수된 공식 강사 지원서가 없습니다.';
       for (const row of (submissions.data || []).sort((a,b) => Number(b.status === 'pending') - Number(a.status === 'pending'))) {
         const article = card(db,row.profile,true);
+        if (row.profile.review_email) article.append(make('p','비로그인 제출 · 회신 이메일 '+row.profile.review_email));
         article.append(make('p',labels[row.status] + (row.note ? ' · '+row.note : '')));
         const actions = make('div');
         actions.className = 'edu-actions';
