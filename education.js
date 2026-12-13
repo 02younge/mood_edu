@@ -98,12 +98,49 @@
  function label(form,title,tag,type,name,required,max){
    const l=node('label',title),input=node(tag);input.name=name;if(type)input.type=type;input.required=!!required;if(max)input.maxLength=max;l.append(input);form.append(l);return input;
  }
+ async function requestReset(initial=''){
+   const root=get('admin-root'),status=get('admin-status');root.replaceChildren();status.textContent='';
+   const form=node('form');form.className='edu-form';
+   form.append(node('h3','비밀번호 찾기'),node('p','등록된 이메일로 비밀번호 재설정 링크를 보내드립니다.'));
+   const email=label(form,'이메일','input','email','email',true);email.value=initial;email.autocomplete='email';
+   const submit=node('button','재설정 이메일 보내기');submit.className='edu-button';
+   form.append(submit,btn('로그인으로 돌아가기',()=>{status.textContent='';admin();}));root.append(form);
+   form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;status.textContent='전송 중입니다.';
+     try{
+       const {error}=await db.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:'https://02younge.github.io/mood_edu/admin.html'});
+       status.textContent=error?'메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.':'등록된 계정이라면 재설정 메일이 발송됩니다. 받은 편지함과 스팸함을 확인해 주세요.';
+     }catch{status.textContent='연결에 실패했습니다. 다시 시도해 주세요.';}finally{submit.disabled=false;}
+   };
+ }
+ async function recovery(){
+   const hash=new URLSearchParams(location.hash.slice(1)),root=get('admin-root'),status=get('admin-status');
+   if(hash.get('type')!=='recovery'&&!hash.has('error'))return admin();
+   root.replaceChildren();history.replaceState(null,'',location.pathname+location.search);
+   const invalid=()=>{status.textContent='재설정 링크가 만료되었거나 올바르지 않습니다. 새 링크를 요청해 주세요.';root.replaceChildren(btn('비밀번호 찾기',()=>requestReset()));};
+   if(hash.get('type')!=='recovery'||!hash.get('access_token')||!hash.get('refresh_token'))return invalid();
+   status.textContent='재설정 링크 확인 중입니다.';
+   try{
+     const {data,error}=await db.auth.setSession({access_token:hash.get('access_token'),refresh_token:hash.get('refresh_token')});
+     if(error||!data.user)return invalid();
+     const recoveredId=data.user.id;status.textContent='';
+     const form=node('form');form.className='edu-form';form.append(node('h3','새 비밀번호 설정'));
+     const pw=label(form,'새 비밀번호 (8자 이상)','input','password','password',true),confirm=label(form,'새 비밀번호 확인','input','confirm','password',true);
+     pw.minLength=8;confirm.minLength=8;pw.autocomplete=confirm.autocomplete='new-password';
+     const submit=node('button','비밀번호 변경');submit.className='edu-button';form.append(submit);root.append(form);
+     form.onsubmit=async e=>{e.preventDefault();if(pw.value!==confirm.value){status.textContent='비밀번호가 일치하지 않습니다.';return;}submit.disabled=true;
+       try{const {data:current}=await db.auth.getUser();if(current.user?.id!==recoveredId)return invalid();
+         const {error}=await db.auth.updateUser({password:pw.value});if(error){status.textContent='비밀번호를 변경하지 못했습니다. 다른 비밀번호로 다시 시도해 주세요.';return;}
+         pw.value=confirm.value='';await db.auth.signOut({scope:'local'});await admin();status.textContent='비밀번호가 변경되었습니다. 새 비밀번호로 로그인해 주세요.';
+       }catch{status.textContent='연결에 실패했습니다. 다시 시도해 주세요.';}finally{submit.disabled=false;}
+     };
+   }catch{return invalid();}
+ }
  async function admin(){
    const root=get('admin-root'),status=get('admin-status');root.replaceChildren();
    const {data:{user}}=await db.auth.getUser();
    if(!user){
      const form=node('form');form.className='edu-form';const email=label(form,'이메일','input','email','email',true),password=label(form,'비밀번호','input','password','password',true);email.autocomplete='username';password.autocomplete='current-password';
-     const submit=node('button','로그인');submit.className='edu-button';form.append(submit);root.append(form);
+     const submit=node('button','로그인');submit.className='edu-button';form.append(submit,btn('비밀번호 찾기',()=>requestReset(email.value.trim())));root.append(form);
      form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;const {error}=await db.auth.signInWithPassword({email:email.value,password:password.value});password.value='';submit.disabled=false;if(error){status.textContent='로그인에 실패했습니다. 이메일과 비밀번호를 확인해 주세요.';return;}status.textContent='';await admin();};return;
    }
    const [owner,role]=await Promise.all([db.rpc('mw_is_admin'),db.from('mw_edu_admins').select('user_id').eq('user_id',user.id).maybeSingle()]);
@@ -291,7 +328,7 @@
  }
  if(!db){for(const id of ['calendar-status','admin-status','teacher-status'])if(get(id))get(id).textContent='연결을 불러오지 못했습니다. 새로고침해 주세요.';return;}
  if(get('calendar-grid'))calendar();
- if(get('admin-root'))admin();
+ if(get('admin-root'))recovery();
  const summary=document.querySelector('[data-course-schedule]');
  if(summary)courseSchedule(summary);
  if(get('teacher-list')||get('course-content'))publicContent();
